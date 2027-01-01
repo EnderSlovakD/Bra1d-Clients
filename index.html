@@ -39,7 +39,7 @@
 <section class="section" id="faq"><div class="wrap"><h2 class="section-title">Frequently asked questions</h2><div class="faq-list">
 <details><summary>How do I download a mod?</summary><p>Choose a compatible mod and select Download on its card. Follow its installation requirements.</p></details>
 <details><summary>Will every mod work on my server?</summary><p>No. Check the game version, mod loader, mod dependencies, and server rules before installation.</p></details>
-<details><summary>Are downloads automatically scanned?</summary><p>No. Only download files from sources you trust, and scan them before running them.</p></details>
+<details><summary>Are downloads automatically scanned?</summary><p>No. Downloads may open external websites. Only download files from sources you trust, verify the publisher, and scan files before running them.</p></details>
 </div></div></section>
 </main><footer class="footer"><div class="wrap footer-in"><span><b>Bra1d Clients</b> · Unofficial Minecraft mod library</span><span>Not affiliated with Mojang or Microsoft.</span></div></footer>
 <script>
@@ -52,6 +52,7 @@ const symbols={Performance:'ϟ',Utility:'◆',Visual:'◈',Modpack:'▦',Other:'
 let mods=[],active='All';
 function size(n){if(!Number.isFinite(n))return 'Unknown';if(n>=1073741824)return (n/1073741824).toFixed(1)+' GB';if(n>=1048576)return (n/1048576).toFixed(1)+' MB';if(n>=1024)return Math.round(n/1024)+' KB';return n+' B'}
 function embeddedIcon(value){return typeof value==='string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value) && value.length < 2800000}
+function externalUrl(value){try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password?u.href:''}catch(e){return ''}}
 function safeLocal(path){return typeof path==='string'&&path.startsWith('mods/')&&!path.includes('\\')&&!(path.split('/').includes('..'))}
 function render(){
  const q=$('#search').value.toLowerCase().trim(),loader=$('#loader').value,sort=$('#sort').value;
@@ -68,8 +69,8 @@ function render(){
   const head=el('div','card-head'),icon=el('div','mod-icon',symbols[m.category]||'◇');if(safeLocal(m.icon)||embeddedIcon(m.iconData)){const img=el('img');img.src=embeddedIcon(m.iconData)?m.iconData:m.icon;img.alt='';img.onerror=()=>{icon.replaceChildren(document.createTextNode(symbols[m.category]||'◇'))};icon.replaceChildren(img)}
   const title=el('div');title.append(el('h3','mod-title',m.name),el('div','mod-sub',m.loader+' · Minecraft '+m.mc));head.append(icon,title);inner.append(head,el('p','desc',m.description||m.filename));
   if(Array.isArray(m.features)&&m.features.length){const ul=el('ul','feature-list');m.features.forEach(f=>ul.append(el('li','',f)));inner.append(ul)}
-  const tags=el('div','tags');[m.loader,m.mc,...(m.tags||[])].filter(Boolean).forEach(t=>tags.append(el('span','tag',t)));inner.append(tags);
-  const bottom=el('div','card-bottom'),fileSize=el('div','size','FILE SIZE');fileSize.append(el('strong','',size(m.size)));bottom.append(fileSize);if(safeLocal(m.path)&&m.available!==false){const link=el('a','btn dl');link.href=m.path;link.download=m.filename;link.append(el('span','download-icon','↓'),document.createTextNode('Download'));bottom.append(link)}else{const missing=el('button','btn btn-secondary','Unavailable');missing.disabled=true;missing.title='The mod file has not been published yet.';bottom.append(missing)}inner.append(bottom);
+  const tags=el('div','tags');[m.fileType,m.loader,m.mc,...(m.tags||[])].filter(Boolean).forEach(t=>tags.append(el('span','tag',t)));inner.append(tags);
+  const bottom=el('div','card-bottom'),fileSize=el('div','size','FILE SIZE');fileSize.append(el('strong','',size(m.size)));bottom.append(fileSize);const external=externalUrl(m.downloadUrl);if(external||(safeLocal(m.path)&&m.available!==false)){const link=el('a','btn dl');link.href=external||m.path;if(external){link.target='_blank';link.rel='noopener noreferrer';link.title='External download: '+new URL(external).hostname}else link.download=m.filename;link.append(el('span','download-icon','↓'),document.createTextNode('Download'));bottom.append(link)}else{const missing=el('button','btn btn-secondary','Unavailable');missing.disabled=true;missing.title='The mod file has not been published yet.';bottom.append(missing)}inner.append(bottom);
   card.append(el('div','card-bar'),inner);grid.append(card)
  })
 }
@@ -83,10 +84,10 @@ function asText(v,def=''){return typeof v==='string'&&v.trim()?v.trim():def}
 function list(v){return Array.isArray(v)?v.filter(x=>typeof x==='string').slice(0,5):[]}
 async function fromSource(data){
  if(!Array.isArray(data))throw Error('Invalid mods.json');
- return Promise.all(data.filter(m=>m&&typeof m.file==='string').map(async(m,i)=>{
- const path=modPath(m.file);let available=false,bytes=null;
- if(path)try{const head=await fetch(path,{method:'HEAD',cache:'no-cache'});available=head.ok;const n=head.headers.get('content-length');if(available&&n!==null&&Number.isFinite(Number(n)))bytes=Number(n)}catch(e){}
- return {name:asText(m.name,m.file),description:asText(m.description,''),mc:asText(m.mc,'Not specified'),loader:asText(m.loader,'Other'),category:categories.includes(m.category)&&m.category!=='All'?m.category:'Other',version:asText(m.version),features:list(m.features),tags:list(m.tags),iconData:m.iconData,filename:m.file.split('/').pop(),path,available,size:bytes,uploaded:asText(m.uploaded,new Date(1000+i*1000).toISOString())};
+ return Promise.all(data.filter(m=>m&&(typeof m.file==='string'||externalUrl(m.downloadUrl))).map(async(m,i)=>{
+ const external=externalUrl(m.downloadUrl),path=modPath(m.file);let available=!!external,bytes=Number.isFinite(m.size)&&m.size>=0?m.size:null;
+ if(!external&&path)try{const head=await fetch(path,{method:'HEAD',cache:'no-cache'});available=head.ok;const n=head.headers.get('content-length');if(available&&n!==null&&Number.isFinite(Number(n)))bytes=Number(n)}catch(e){}
+ return {name:asText(m.name,asText(m.file,'Client')),description:asText(m.description,''),mc:asText(m.mc,'Not specified'),loader:asText(m.loader,'Other'),category:categories.includes(m.category)&&m.category!=='All'?m.category:'Other',version:asText(m.version),features:list(m.features),tags:list(m.tags),iconData:m.iconData,filename:asText(m.file,'').split('/').pop(),fileType:m.fileType==='Injector'?'Injector':'JAR',downloadUrl:external,path,available,size:bytes,uploaded:asText(m.uploaded,new Date(1000+i*1000).toISOString())};
  }));
 }
 async function load(){
