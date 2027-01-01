@@ -1,12 +1,12 @@
 [
   {
     "file": "67client-CrackedByDexter.jar",
-    "name": "67 Client",
+    "name": "67client-CrackedByDexter",
     "mc": "1.21.11",
-    "version": "3.0",
+    "version": "3",
     "loader": "Fabric",
     "category": "Performance",
-    "description": "",
+    "description": "67 Client is a Minecraft client designed for DonutSMP, offering a dedicated experience focused on gameplay utilities and in-game tools.",
     "features": [],
     "tags": []
   }
