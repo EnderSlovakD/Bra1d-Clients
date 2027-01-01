@@ -50,7 +50,8 @@ const labels={All:'All mods',Performance:'Performance',Utility:'Utility',Visual:
 const colors={Performance:'#47cbff',Utility:'#42e1b4',Visual:'#b38aff',Modpack:'#ffb96a',Other:'#8fa5fb'};
 const symbols={Performance:'ϟ',Utility:'◆',Visual:'◈',Modpack:'▦',Other:'◇'};
 let mods=[],active='All';
-function size(n){if(n>=1073741824)return (n/1073741824).toFixed(1)+' GB';if(n>=1048576)return (n/1048576).toFixed(1)+' MB';if(n>=1024)return Math.round(n/1024)+' KB';return n+' B'}
+function size(n){if(!Number.isFinite(n))return 'Unknown';if(n>=1073741824)return (n/1073741824).toFixed(1)+' GB';if(n>=1048576)return (n/1048576).toFixed(1)+' MB';if(n>=1024)return Math.round(n/1024)+' KB';return n+' B'}
+function embeddedIcon(value){return typeof value==='string' && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value) && value.length < 2800000}
 function safeLocal(path){return typeof path==='string'&&path.startsWith('mods/')&&!path.includes('\\')&&!(path.split('/').includes('..'))}
 function render(){
  const q=$('#search').value.toLowerCase().trim(),loader=$('#loader').value,sort=$('#sort').value;
@@ -64,16 +65,41 @@ function render(){
  found.forEach(m=>{
   const card=el('article','mod-card');card.style.setProperty('--card-accent',colors[m.category]||colors.Other);const inner=el('div','card-inner');
   const top=el('div','card-top');top.append(el('span','category',labels[m.category]||m.category),el('span','version',m.version?'v'+m.version:''));inner.append(top);
-  const head=el('div','card-head'),icon=el('div','mod-icon',symbols[m.category]||'◇');if(safeLocal(m.icon)){const img=el('img');img.src=m.icon;img.alt='';img.onerror=()=>{icon.replaceChildren(document.createTextNode(symbols[m.category]||'◇'))};icon.replaceChildren(img)}
+  const head=el('div','card-head'),icon=el('div','mod-icon',symbols[m.category]||'◇');if(safeLocal(m.icon)||embeddedIcon(m.iconData)){const img=el('img');img.src=embeddedIcon(m.iconData)?m.iconData:m.icon;img.alt='';img.onerror=()=>{icon.replaceChildren(document.createTextNode(symbols[m.category]||'◇'))};icon.replaceChildren(img)}
   const title=el('div');title.append(el('h3','mod-title',m.name),el('div','mod-sub',m.loader+' · Minecraft '+m.mc));head.append(icon,title);inner.append(head,el('p','desc',m.description||m.filename));
   if(Array.isArray(m.features)&&m.features.length){const ul=el('ul','feature-list');m.features.forEach(f=>ul.append(el('li','',f)));inner.append(ul)}
   const tags=el('div','tags');[m.loader,m.mc,...(m.tags||[])].filter(Boolean).forEach(t=>tags.append(el('span','tag',t)));inner.append(tags);
-  const bottom=el('div','card-bottom'),fileSize=el('div','size','FILE SIZE');fileSize.append(el('strong','',size(m.size)));bottom.append(fileSize);if(safeLocal(m.path)){const link=el('a','btn dl');link.href=m.path;link.download=m.filename;link.append(el('span','download-icon','↓'),document.createTextNode('Download'));bottom.append(link)}inner.append(bottom);
+  const bottom=el('div','card-bottom'),fileSize=el('div','size','FILE SIZE');fileSize.append(el('strong','',size(m.size)));bottom.append(fileSize);if(safeLocal(m.path)&&m.available!==false){const link=el('a','btn dl');link.href=m.path;link.download=m.filename;link.append(el('span','download-icon','↓'),document.createTextNode('Download'));bottom.append(link)}else{const missing=el('button','btn btn-secondary','Unavailable');missing.disabled=true;missing.title='The mod file has not been published yet.';bottom.append(missing)}inner.append(bottom);
   card.append(el('div','card-bar'),inner);grid.append(card)
  })
 }
-async function load(){try{const r=await fetch('./catalog.json',{cache:'no-cache'});if(!r.ok)throw Error();const data=await r.json();mods=data.mods;
- $('#total').textContent=mods.length;$('#loader-count').textContent=new Set(mods.map(m=>m.loader)).size;$('#total-size').textContent=size(mods.reduce((sum,m)=>sum+m.size,0));render()
- }catch(e){$('#count').textContent='Could not load catalog.';const b=el('button','btn btn-secondary','Try again');b.onclick=load;$('#grid').replaceChildren(b)}}
+function modPath(file){
+ if(typeof file!=='string'||! /\.(jar|zip|mrpack)$/i.test(file))return '';
+ const parts=file.split('/');
+ if(parts.some(p=>!p||p==='.'||p==='..'||p.includes('\\')))return '';
+ return 'mods/'+parts.map(encodeURIComponent).join('/');
+}
+function asText(v,def=''){return typeof v==='string'&&v.trim()?v.trim():def}
+function list(v){return Array.isArray(v)?v.filter(x=>typeof x==='string').slice(0,5):[]}
+async function fromSource(data){
+ if(!Array.isArray(data))throw Error('Invalid mods.json');
+ return Promise.all(data.filter(m=>m&&typeof m.file==='string').map(async(m,i)=>{
+ const path=modPath(m.file);let available=false,bytes=null;
+ if(path)try{const head=await fetch(path,{method:'HEAD',cache:'no-cache'});available=head.ok;const n=head.headers.get('content-length');if(available&&n!==null&&Number.isFinite(Number(n)))bytes=Number(n)}catch(e){}
+ return {name:asText(m.name,m.file),description:asText(m.description,''),mc:asText(m.mc,'Not specified'),loader:asText(m.loader,'Other'),category:categories.includes(m.category)&&m.category!=='All'?m.category:'Other',version:asText(m.version),features:list(m.features),tags:list(m.tags),iconData:m.iconData,filename:m.file.split('/').pop(),path,available,size:bytes,uploaded:asText(m.uploaded,new Date(1000+i*1000).toISOString())};
+ }));
+}
+async function load(){
+ try{
+  let data;
+  try{const source=await fetch('./mods.json',{cache:'no-cache'});if(!source.ok)throw Error();data=await fromSource(await source.json())}
+  catch(e){const built=await fetch('./catalog.json',{cache:'no-cache'});if(!built.ok)throw e;const payload=await built.json();if(!Array.isArray(payload.mods))throw Error('Invalid catalog');data=payload.mods}
+  mods=data;
+  $('#total').textContent=mods.filter(m=>m.available!==false).length;
+  $('#loader-count').textContent=new Set(mods.map(m=>m.loader)).size;
+  $('#total-size').textContent=size(mods.reduce((sum,m)=>sum+(Number.isFinite(m.size)?m.size:0),0));
+  render();
+ }catch(e){$('#count').textContent='Could not load catalog.';const b=el('button','btn btn-secondary','Try again');b.onclick=load;$('#grid').replaceChildren(b)}
+}
 ['search','loader','sort'].forEach(id=>$('#'+id).addEventListener(id==='search'?'input':'change',render));load();
 </script></body></html>
